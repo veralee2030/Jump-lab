@@ -1,0 +1,63 @@
+
+
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Jump Lab</title>
+
+</head>
+
+<body style="text-align:center; font-family:Arial;">
+
+  <h1>Jump Lab</h1>
+
+  <p>Camera Test - Version 0.1</p>
+
+  <button onclick="startCamera()">
+
+    Start Camera
+
+  </button>
+
+  <br><br>
+
+  <video id="camera" autoplay playsinline muted
+
+    style="width:90%; max-width:640px;">
+
+  </video>
+
+  <script>
+
+    async function startCamera() {
+
+      try {
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+
+          video: { facingMode: "user" },
+
+          audio: false
+
+        });
+
+        document.getElementById("camera").srcObject = stream;
+
+      } catch (error) {
+
+        alert("Camera error: " + error.message);
+
+      }
+
+    }
+
+  </script>
+
+</body>
+
+</html>
