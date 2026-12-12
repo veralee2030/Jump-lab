@@ -1,62 +1,218 @@
 
 
+
+
 <!DOCTYPE html>
 
 <html>
 
 <head>
 
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 
-  <title>Jump Lab</title>
+<title>Jump Lab</title>
+
+<style>
+
+body {
+
+  text-align: center;
+
+  font-family: Arial;
+
+  background: #f0f4f8;
+
+}
+
+button {
+
+  padding: 15px 25px;
+
+  font-size: 18px;
+
+}
+
+canvas {
+
+  width: 95%;
+
+  max-width: 720px;
+
+}
+
+</style>
 
 </head>
 
-<body style="text-align:center; font-family:Arial;">
+<body>
 
-  <h1>Jump Lab</h1>
+<h1>Jump Lab</h1>
 
-  <p>Camera Test - Version 0.1</p>
+<p>Version 0.2 - AI Body Tracking</p>
 
-  <button onclick="startCamera()">
+<button id="start">Start AI Camera</button>
 
-    Start Camera
+<p id="status">Ready</p>
 
-  </button>
+<video id="camera" autoplay playsinline muted
 
-  <br><br>
+style="position:absolute; opacity:0; width:1px;">
 
-  <video id="camera" autoplay playsinline muted
+</video>
 
-    style="width:90%; max-width:640px;">
+<canvas id="output"></canvas>
 
-  </video>
+<script type="module">
 
-  <script>
+import {
 
-    async function startCamera() {
+  PoseLandmarker,
 
-      try {
+  FilesetResolver,
 
-        const stream = await navigator.mediaDevices.getUserMedia({
+  DrawingUtils
 
-          video: { facingMode: "user" },
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs";
 
-          audio: false
+const video = document.getElementById("camera");
 
-        });
+const canvas = document.getElementById("output");
 
-        document.getElementById("camera").srcObject = stream;
+const ctx = canvas.getContext("2d");
 
-      } catch (error) {
+const status = document.getElementById("status");
 
-        alert("Camera error: " + error.message);
+const button = document.getElementById("start");
 
-      }
+let pose;
+
+let lastTime = -1;
+
+button.onclick = async function() {
+
+  button.disabled = true;
+
+  try {
+
+    status.textContent = "Loading AI model...";
+
+    const vision = await FilesetResolver.forVisionTasks(
+
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
+
+    );
+
+    pose = await PoseLandmarker.createFromOptions(vision, {
+
+      baseOptions: {
+
+        modelAssetPath:
+
+          "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+
+        delegate: "CPU"
+
+      },
+
+      runningMode: "VIDEO",
+
+      numPoses: 1
+
+    });
+
+    status.textContent = "Starting camera...";
+
+    video.srcObject =
+
+      await navigator.mediaDevices.getUserMedia({
+
+        video: {
+
+          facingMode: "user",
+
+          width: { ideal: 640 },
+
+          height: { ideal: 480 }
+
+        },
+
+        audio: false
+
+      });
+
+    await video.play();
+
+    status.textContent = "AI tracking active";
+
+    trackBody();
+
+  } catch (error) {
+
+    status.textContent = "Error: " + error.message;
+
+    button.disabled = false;
+
+  }
+
+};
+
+function trackBody() {
+
+  if (video.readyState >= 2 &&
+
+      video.currentTime !== lastTime) {
+
+    lastTime = video.currentTime;
+
+    canvas.width = video.videoWidth;
+
+    canvas.height = video.videoHeight;
+
+    ctx.drawImage(video, 0, 0);
+
+    const result = pose.detectForVideo(
+
+      video, performance.now()
+
+    );
+
+    const drawing = new DrawingUtils(ctx);
+
+    for (const landmarks of result.landmarks) {
+
+      drawing.drawConnectors(
+
+        landmarks,
+
+        PoseLandmarker.POSE_CONNECTIONS,
+
+        { color: "#00FF88", lineWidth: 4 }
+
+      );
+
+      drawing.drawLandmarks(
+
+        landmarks,
+
+        { color: "#FF4444", radius: 4 }
+
+      );
 
     }
 
-  </script>
+    status.textContent = result.landmarks.length
+
+      ? "Body detected!"
+
+      : "Please stand in view of the camera";
+
+  }
+
+  requestAnimationFrame(trackBody);
+
+}
+
+</script>
 
 </body>
 
