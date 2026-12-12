@@ -1,7 +1,6 @@
 
 
 
-
 <!DOCTYPE html>
 
 <html>
@@ -18,17 +17,21 @@ body {
 
   text-align: center;
 
-  font-family: Arial;
+  font-family: Arial, sans-serif;
 
   background: #f0f4f8;
+
+  color: #203040;
 
 }
 
 button {
 
-  padding: 15px 25px;
+  padding: 12px 20px;
 
-  font-size: 18px;
+  font-size: 16px;
+
+  margin: 5px;
 
 }
 
@@ -36,7 +39,43 @@ canvas {
 
   width: 95%;
 
-  max-width: 720px;
+  max-width: 640px;
+
+  border-radius: 12px;
+
+}
+
+.results {
+
+  display: grid;
+
+  grid-template-columns: 1fr 1fr;
+
+  gap: 10px;
+
+  max-width: 640px;
+
+  margin: 15px auto;
+
+}
+
+.metric {
+
+  background: white;
+
+  padding: 15px;
+
+  border-radius: 12px;
+
+}
+
+.number {
+
+  font-size: 30px;
+
+  font-weight: bold;
+
+  color: #16805b;
 
 }
 
@@ -48,9 +87,11 @@ canvas {
 
 <h1>Jump Lab</h1>
 
-<p>Version 0.2 - AI Body Tracking</p>
+<p>Version 0.3 - Jump Analyzer</p>
 
 <button id="start">Start AI Camera</button>
+
+<button id="calibrate" disabled>Calibrate</button>
 
 <p id="status">Ready</p>
 
@@ -61,6 +102,48 @@ style="position:absolute; opacity:0; width:1px;">
 </video>
 
 <canvas id="output"></canvas>
+
+<div class="results">
+
+  <div class="metric">
+
+    Jump Height
+
+    <div class="number" id="height">--</div>
+
+    cm
+
+  </div>
+
+  <div class="metric">
+
+    Air Time
+
+    <div class="number" id="airtime">--</div>
+
+    seconds
+
+  </div>
+
+  <div class="metric">
+
+    Jump Count
+
+    <div class="number" id="count">0</div>
+
+  </div>
+
+  <div class="metric">
+
+    Personal Best
+
+    <div class="number" id="best">0</div>
+
+    cm
+
+  </div>
+
+</div>
 
 <script type="module">
 
@@ -82,15 +165,39 @@ const ctx = canvas.getContext("2d");
 
 const status = document.getElementById("status");
 
-const button = document.getElementById("start");
+const start = document.getElementById("start");
+
+const calibrate = document.getElementById("calibrate");
 
 let pose;
 
 let lastTime = -1;
 
-button.onclick = async function() {
+// Jump measurement variables
 
-  button.disabled = true;
+let ground = null;
+
+let samples = [];
+
+let calibrating = false;
+
+let airborne = false;
+
+let takeoff = 0;
+
+let count = 0;
+
+let best = 0;
+
+let previousTime = null;
+
+let maxGap = 0;
+
+// Start camera and AI
+
+start.onclick = async function() {
+
+  start.disabled = true;
 
   try {
 
@@ -120,8 +227,6 @@ button.onclick = async function() {
 
     });
 
-    status.textContent = "Starting camera...";
-
     video.srcObject =
 
       await navigator.mediaDevices.getUserMedia({
@@ -142,19 +247,189 @@ button.onclick = async function() {
 
     await video.play();
 
-    status.textContent = "AI tracking active";
+    calibrate.disabled = false;
+
+    status.textContent = "Stand still and press Calibrate.";
 
     trackBody();
 
-  } catch (error) {
+  } catch(error) {
 
     status.textContent = "Error: " + error.message;
 
-    button.disabled = false;
+    start.disabled = false;
 
   }
 
 };
+
+// Establish the position of the floor
+
+calibrate.onclick = function() {
+
+  samples = [];
+
+  ground = null;
+
+  airborne = false;
+
+  previousTime = null;
+
+  calibrating = true;
+
+  status.textContent = "Calibrating... Stand still.";
+
+};
+
+// Analyze body movements
+
+function analyzeJump(landmarks, time) {
+
+  // MediaPipe heel and toe landmarks
+
+  const feet = [29, 30, 31, 32]
+
+    .map(i => landmarks[i]);
+
+  const visible = feet.every(p =>
+
+    p.visibility > 0.6 &&
+
+    p.y > 0 && p.y < 1 &&
+
+    p.x > 0 && p.x < 1
+
+  );
+
+  if (!visible) {
+
+    airborne = false;
+
+    previousTime = null;
+
+    status.textContent = "Keep both feet visible.";
+
+    return;
+
+  }
+
+  const footY = Math.max(...feet.map(p => p.y));
+
+  // Calibration using 20 camera frames
+
+  if (calibrating) {
+
+    samples.push(footY);
+
+    if (samples.length >= 20) {
+
+      ground = samples.reduce(
+
+        (a, b) => a + b, 0
+
+      ) / samples.length;
+
+      calibrating = false;
+
+      status.textContent = "Ready! Jump now.";
+
+    }
+
+    return;
+
+  }
+
+  if (ground === null) return;
+
+  // Track video frame timing
+
+  const gap = previousTime === null
+
+    ? 0 : time - previousTime;
+
+  previousTime = time;
+
+  // Detect takeoff
+
+  if (!airborne && footY < ground - 0.015) {
+
+    airborne = true;
+
+    takeoff = time;
+
+    maxGap = gap;
+
+    status.textContent = "Jump detected!";
+
+  } else if (airborne) {
+
+    maxGap = Math.max(maxGap, gap);
+
+    // Detect landing
+
+    if (footY >= ground - 0.015) {
+
+      airborne = false;
+
+      const duration = time - takeoff;
+
+      // Reject implausible or poorly sampled jumps
+
+      if (duration < 0.15 ||
+
+          duration > 1.2 ||
+
+          maxGap > 0.18) {
+
+        status.textContent = "Unclear jump. Try again.";
+
+        return;
+
+      }
+
+      // Physics: height = g * time^2 / 8
+
+      const height =
+
+        9.81 * duration * duration / 8 * 100;
+
+      count++;
+
+      best = Math.max(best, height);
+
+      document.getElementById("height")
+
+        .textContent = height.toFixed(1);
+
+      document.getElementById("airtime")
+
+        .textContent = duration.toFixed(2);
+
+      document.getElementById("count")
+
+        .textContent = count;
+
+      document.getElementById("best")
+
+        .textContent = best.toFixed(1);
+
+      status.textContent = "Jump measured! Approximate result.";
+
+    } else if (time - takeoff > 1.2) {
+
+      airborne = false;
+
+      ground = null;
+
+      status.textContent = "Please recalibrate.";
+
+    }
+
+  }
+
+}
+
+// Process camera frames
 
 function trackBody() {
 
@@ -198,13 +473,43 @@ function trackBody() {
 
       );
 
+      analyzeJump(landmarks, video.currentTime);
+
     }
 
-    status.textContent = result.landmarks.length
+    if (result.landmarks.length === 0) {
 
-      ? "Body detected!"
+      airborne = false;
 
-      : "Please stand in view of the camera";
+      previousTime = null;
+
+      status.textContent = "Body not detected.";
+
+    }
+
+    // Draw calibrated floor reference
+
+    if (ground !== null) {
+
+      ctx.strokeStyle = "#FFFF00";
+
+      ctx.lineWidth = 3;
+
+      ctx.beginPath();
+
+      ctx.moveTo(0, ground * canvas.height);
+
+      ctx.lineTo(
+
+        canvas.width,
+
+        ground * canvas.height
+
+      );
+
+      ctx.stroke();
+
+    }
 
   }
 
